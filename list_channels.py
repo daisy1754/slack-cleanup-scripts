@@ -37,9 +37,9 @@ def validate_token():
 def slack_get(method: str, params: dict) -> dict:
     url = f"https://slack.com/api/{method}?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {TOKEN}"})
-    for attempt in range(5):
+    for attempt in range(8):
         try:
-            with urllib.request.urlopen(req) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 headers = resp.headers
                 data = json.loads(resp.read())
             if not data.get("ok"):
@@ -50,6 +50,11 @@ def slack_get(method: str, params: dict) -> dict:
                     print(f"Add this User Token Scope to your app: {needed}")
                     print("Then reinstall at https://api.slack.com/apps")
                     sys.exit(1)
+                if error == "ratelimited":
+                    retry_after = int(headers.get("Retry-After", 30))
+                    print(f"\nRate limited, waiting {retry_after}s...", flush=True)
+                    time.sleep(retry_after)
+                    continue
                 raise RuntimeError(f"Slack API error ({method}): {error}")
             return data
         except urllib.error.HTTPError as e:
@@ -59,11 +64,15 @@ def slack_get(method: str, params: dict) -> dict:
                 time.sleep(retry_after)
             else:
                 raise
+        except (urllib.error.URLError, TimeoutError) as e:
+            wait = 10 * (attempt + 1)
+            print(f"\nNetwork error ({e}), retrying in {wait}s...", flush=True)
+            time.sleep(wait)
     raise RuntimeError(f"Slack API error ({method}): too many retries")
 
 
 def get_all_channels() -> list[dict]:
-    """Fetch all channels the user is a member of (public + private)."""
+    """Fetch all channels the user is a member of, with unread counts included."""
     channels = []
     cursor = ""
     while True:
@@ -81,7 +90,7 @@ def get_all_channels() -> list[dict]:
         cursor = data.get("response_metadata", {}).get("next_cursor", "")
         if not cursor:
             break
-        time.sleep(0.5)  # rate limit courtesy
+        time.sleep(0.5)
     return channels
 
 
@@ -98,19 +107,6 @@ def get_last_message_ts(channel_id: str) -> Optional[float]:
         return None
     except RuntimeError:
         return None
-
-
-def get_unread_count(channel_id: str) -> int:
-    """Return the unread message count for a channel."""
-    try:
-        data = slack_get("conversations.info", {
-            "channel": channel_id,
-            "include_num_members": "false",
-        })
-        ch = data.get("channel", {})
-        return ch.get("unread_count", 0)
-    except RuntimeError:
-        return 0
 
 
 def format_ts(ts: Optional[float]) -> str:
@@ -133,14 +129,43 @@ def main():
     unread = []     # has unread messages
     active = []     # recently active, no unreads
 
+    # Resume from saved progress if available
+    progress_file = "channel_audit.json"
+    done_ids = set()
+    if os.path.exists(progress_file):
+        with open(progress_file) as f:
+            saved = json.load(f)
+        for bucket in ("inactive", "unread", "active"):
+            for ch in saved.get(bucket, []):
+                done_ids.add(ch["id"])
+                if bucket == "inactive":
+                    inactive.append(ch)
+                elif bucket == "unread":
+                    unread.append(ch)
+                else:
+                    active.append(ch)
+        if done_ids:
+            print(f"Resuming from saved progress ({len(done_ids)} channels already done).\n")
+
+    def save_progress():
+        with open(progress_file, "w") as f:
+            json.dump({
+                "generated_at": datetime.now(tz=timezone.utc).isoformat(),
+                "inactive": inactive,
+                "unread": unread,
+                "active": active,
+            }, f, indent=2)
+
     for i, ch in enumerate(channels, 1):
         ch_id = ch["id"]
+        if ch_id in done_ids:
+            continue
         name = ch.get("name", ch_id)
         print(f"[{i}/{len(channels)}] Checking #{name}...", end="\r", flush=True)
 
         last_ts = get_last_message_ts(ch_id)
-        unreads = get_unread_count(ch_id)
-        time.sleep(0.3)  # ~3 req/sec, well under Tier 3 limit
+        unreads = ch.get("unread_count", 0)
+        time.sleep(0.2)
 
         ch_info = {
             "id": ch_id,
@@ -156,6 +181,9 @@ def main():
             unread.append(ch_info)
         else:
             active.append(ch_info)
+
+        if i % 50 == 0:
+            save_progress()
 
     print(" " * 60)  # clear the progress line
 
@@ -200,8 +228,7 @@ def main():
         "unread": unread,
         "active": active,
     }
-    with open("channel_audit.json", "w") as f:
-        json.dump(output, f, indent=2)
+    save_progress()
     print(f"\nFull results saved to channel_audit.json")
 
 
