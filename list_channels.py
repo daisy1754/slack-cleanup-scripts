@@ -19,13 +19,16 @@ from typing import Optional
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler, ConnectionErrorRetryHandler
 
 TOKEN = os.environ.get("SLACK_USER_TOKEN", "")
 
 # Channels to always skip by exact name
 SKIP_CHANNELS = {
     "general",
+    "kudos",
     "random",
+    "learning",
 }
 
 # Channels to always skip by prefix
@@ -35,7 +38,9 @@ SKIP_PREFIXES = (
     "alerts-",
     "alert-",
     "product-",
+    "inc-",
     "incident-",
+    "changelog-",
 )
 
 SKIP_SUBTYPES = {
@@ -107,6 +112,10 @@ def main():
         sys.exit(1)
 
     client = WebClient(token=TOKEN)
+    client.retry_handlers = [
+        RateLimitErrorRetryHandler(max_retry_count=10),
+        ConnectionErrorRetryHandler(max_retry_count=5),
+    ]
 
     try:
         auth = client.auth_test()

@@ -16,6 +16,7 @@ import argparse
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler, ConnectionErrorRetryHandler
 
 AUDIT_FILE = "channel_audit.json"
 TOKEN = os.environ.get("SLACK_USER_TOKEN", "")
@@ -36,6 +37,10 @@ def main():
         sys.exit(1)
 
     client = WebClient(token=TOKEN)
+    client.retry_handlers = [
+        RateLimitErrorRetryHandler(max_retry_count=10),
+        ConnectionErrorRetryHandler(max_retry_count=5),
+    ]
 
     with open(AUDIT_FILE) as f:
         data = json.load(f)
