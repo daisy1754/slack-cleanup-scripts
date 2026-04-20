@@ -12,60 +12,13 @@ Usage:
 import os
 import sys
 import json
-import time
 import argparse
-import urllib.request
-import urllib.parse
-import urllib.error
+
+from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
 
 AUDIT_FILE = "channel_audit.json"
 TOKEN = os.environ.get("SLACK_USER_TOKEN", "")
-
-
-def slack_api(method: str, params: dict, post: bool = False) -> dict:
-    url = f"https://slack.com/api/{method}"
-    headers = {"Authorization": f"Bearer {TOKEN}"}
-    for attempt in range(8):
-        try:
-            if post:
-                body = urllib.parse.urlencode(params).encode()
-                headers["Content-Type"] = "application/x-www-form-urlencoded"
-                req = urllib.request.Request(url, data=body, headers=headers)
-            else:
-                req = urllib.request.Request(url + "?" + urllib.parse.urlencode(params), headers=headers)
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp_headers = resp.headers
-                data = json.loads(resp.read())
-            if not data.get("ok"):
-                error = data.get("error")
-                if error == "ratelimited":
-                    wait = int(resp_headers.get("Retry-After", 30))
-                    print(f"  [rate limited] waiting {wait}s...", flush=True)
-                    time.sleep(wait)
-                    continue
-                raise RuntimeError(error)
-            return data
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                wait = int(e.headers.get("Retry-After", 10))
-                print(f"  [rate limited] waiting {wait}s...", flush=True)
-                time.sleep(wait)
-            else:
-                raise
-        except (urllib.error.URLError, TimeoutError):
-            wait = 10 * (attempt + 1)
-            print(f"  [network error] retrying in {wait}s...", flush=True)
-            time.sleep(wait)
-    raise RuntimeError("too many retries")
-
-
-def is_archived(channel_id: str) -> bool:
-    data = slack_api("conversations.info", {"channel": channel_id})
-    return data["channel"].get("is_archived", False)
-
-
-def leave_channel(channel_id: str) -> None:
-    slack_api("conversations.leave", {"channel": channel_id}, post=True)
 
 
 def main():
@@ -81,6 +34,8 @@ def main():
     if not os.path.exists(AUDIT_FILE):
         print(f"Error: {AUDIT_FILE} not found. Run list_channels.py first.")
         sys.exit(1)
+
+    client = WebClient(token=TOKEN)
 
     with open(AUDIT_FILE) as f:
         data = json.load(f)
@@ -102,14 +57,14 @@ def main():
         prefix = f"[{i:>3}/{len(inactive)}] #{name} ({privacy})"
 
         try:
-            archived = is_archived(ch_id)
-        except RuntimeError as e:
-            print(f"{prefix} — ERROR checking status: {e}")
+            info = client.conversations_info(channel=ch_id)
+            is_archived = info["channel"].get("is_archived", False)
+        except SlackApiError as e:
+            print(f"{prefix} — ERROR checking status: {e.response['error']}")
             skipped_error.append(name)
-            time.sleep(0.5)
             continue
 
-        if archived:
+        if is_archived:
             print(f"{prefix} — already archived, skipping")
             skipped_archived.append(name)
         elif args.dry_run:
@@ -117,18 +72,16 @@ def main():
             left.append(name)
         else:
             try:
-                leave_channel(ch_id)
+                client.conversations_leave(channel=ch_id)
                 print(f"{prefix} — LEFT")
                 left.append(name)
-            except RuntimeError as e:
-                if "cant_leave_general" in str(e):
+            except SlackApiError as e:
+                error = e.response["error"]
+                if error == "cant_leave_general":
                     print(f"{prefix} — skipped (#general cannot be left)")
-                    skipped_error.append(name)
                 else:
-                    print(f"{prefix} — ERROR leaving: {e}")
-                    skipped_error.append(name)
-
-        time.sleep(0.3)
+                    print(f"{prefix} — ERROR: {error}")
+                skipped_error.append(name)
 
     print()
     print("=" * 50)

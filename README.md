@@ -2,6 +2,14 @@
 
 Scripts to audit and leave Slack channels you no longer use.
 
+## Installation
+
+```bash
+pip install -r requirements.txt
+```
+
+---
+
 ## Setup: Create a Slack User Token
 
 You need a **user OAuth token** (`xoxp-...`) so the scripts act as you.
@@ -23,7 +31,8 @@ You need a **user OAuth token** (`xoxp-...`) so the scripts act as you.
 
 | Scope | Purpose |
 |---|---|
-| `conversations:read` | List all channels (public + private) |
+| `channels:read` | List public channels |
+| `groups:read` | List private channels |
 | `channels:history` | Read last message in public channels |
 | `groups:history` | Read last message in private channels |
 | `channels:write` | Leave public channels |
@@ -41,28 +50,59 @@ You need a **user OAuth token** (`xoxp-...`) so the scripts act as you.
 
 After installation, the page shows a **User OAuth Token** starting with `xoxp-`.
 
-Copy it — you'll use it in the next step.
-
 ---
 
 ## Usage
 
 ### 1. Audit Your Channels
 
-Lists all your channels, flagging ones inactive for 6+ months and ones with unreads:
+Lists all channels you're in, flagging inactive ones and ones with unreads:
 
 ```bash
-SLACK_USER_TOKEN=xoxp-your-token-here python list_channels.py
+SLACK_USER_TOKEN=xoxp-... python list_channels.py
 ```
 
-This will:
-- Print inactive channels (no messages in 6+ months) — good leave candidates
-- Print channels with unread messages
-- Save full results to `channel_audit.json`
+- Skips channels in `SKIP_CHANNELS` / `SKIP_PREFIXES` (edit at top of script)
+- Saves results to `channel_audit.json`
+- Resumes from saved progress if interrupted
 
-### 2. Leave Channels (coming soon)
+### 2. Review Results
 
-A follow-up script will read `channel_audit.json` and let you bulk-leave channels.
+```bash
+python review_channels.py          # show inactive + unread
+python review_channels.py --all    # also show active channels
+```
+
+### 3. Leave Inactive Channels
+
+```bash
+# Preview first
+SLACK_USER_TOKEN=xoxp-... python leave_channels.py --dry-run
+
+# Actually leave
+SLACK_USER_TOKEN=xoxp-... python leave_channels.py
+```
+
+Checks each channel is not archived before leaving, and logs every action.
+
+---
+
+## Customizing Channels to Skip
+
+Edit `list_channels.py` near the top:
+
+```python
+SKIP_CHANNELS = {
+    "general",
+    "random",
+}
+
+SKIP_PREFIXES = (
+    "alerts-",
+    "social-",
+    # add more prefixes here
+)
+```
 
 ---
 
@@ -70,4 +110,4 @@ A follow-up script will read `channel_audit.json` and let you bulk-leave channel
 
 Keep your `xoxp-` token private — it acts as your Slack account. Do not commit it to git.
 
-If you no longer need the scripts, revoke the token at https://api.slack.com/apps by uninstalling the app or rotating the token.
+To revoke the token, go to https://api.slack.com/apps → your app → **OAuth & Permissions** → **Revoke Token**.
