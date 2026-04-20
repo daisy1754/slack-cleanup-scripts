@@ -29,6 +29,10 @@ SKIP_CHANNELS = {
     "kudos",
     "random",
     "learning",
+    "dev-discussion",
+    "people",
+    "ring-ring",
+    "poc-analytics-discussion",
 }
 
 # Channels to always skip by prefix

@@ -1,3 +1,4 @@
 .claude/settings.local.json
 channel_audit.json
 channel_audit*.json
+unread_project_channels.txt
